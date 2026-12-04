@@ -1,5 +1,5 @@
 /* ChavesMath · guarda os arquivos para abrir sem internet */
-const CACHE = 'chavesmath-v1';
+const CACHE = 'chavesmath-v2';
 const BASE = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(BASE)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
@@ -14,6 +14,8 @@ self.addEventListener('fetch', e => {
     return;
   }
   if (url.origin !== location.origin) return;
+  /* o app.html é guardado pelo próprio ChavesMath (e conferido pela versão): não passa por aqui */
+  if (/app\.html$/.test(url.pathname)) return;
   /* arquivos do site: abre do aparelho na hora e atualiza por trás */
   const chave = req.mode === 'navigate' ? './index.html' : req;
   e.respondWith(caches.open(CACHE).then(c => c.match(chave, {ignoreSearch: true}).then(m => {

@@ -26,13 +26,12 @@ html,body{margin:0;min-height:100%;background:#090d22;color:#f2f4ff;font-family:
 <div id="ld" class="ld"><img src="icon-192.png" alt=""><b id="ldMsg">Abrindo o ChavesMath…</b><div class="bar"><i id="ldBar"></i></div><span id="ldSub">Preparando…</span></div>
 <script>
 /* ChavesMath instalável.
-   Este arquivo quase nunca muda. O site de verdade vem da planilha (Apps Script),
-   fica guardado no aparelho e abre mesmo sem internet. Quando sai versão nova
-   na planilha, ela é baixada por trás e entra na próxima abertura. */
+   O ChavesMath inteiro está no app.html (aqui no GitHub). Ele fica guardado no
+   aparelho e abre mesmo sem internet. Os dados (alunos, partidas) ficam na planilha. */
 (function () {
   var ID = 'AKfycbwTY7xT26A0gLiJrwiTERHJShW9VDLZAzAg5NL4QMw8B8lBUjWjf6uP5A291kC_gu7P';
   var LINKS = ['https://script.google.com/macros/s/' + ID + '/exec', 'https://script.google.com/a/macros/colegiosantoafonso.org/s/' + ID + '/exec'];
-  var bom = 0; try { bom = Number(localStorage.getItem('cm_link_bom')) || 0; } catch (e) {}
+  var bom = 0; try { var pref = localStorage.getItem('cm_api_url'); if (LINKS.indexOf(pref) >= 0) bom = LINKS.indexOf(pref); } catch (e) {}
 
   window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); window.__bip = e; });
   if ('serviceWorker' in navigator) { navigator.serviceWorker.register('sw.js').catch(function () {}); }
@@ -53,7 +52,7 @@ html,body{margin:0;min-height:100%;background:#090d22;color:#f2f4ff;font-family:
   function pedir(op, p, ms) {
     var ordem = [bom, 1 - bom];
     return post(LINKS[ordem[0]], op, p, ms).catch(function (e1) {
-      return post(LINKS[ordem[1]], op, p, ms).then(function (r) { bom = ordem[1]; try { localStorage.setItem('cm_link_bom', String(bom)); } catch (e) {} return r; }, function () { throw e1; });
+      return post(LINKS[ordem[1]], op, p, ms).then(function (r) { bom = ordem[1]; try { localStorage.setItem('cm_api_url', LINKS[bom]); } catch (e) {} return r; }, function () { throw e1; });
     });
   }
   function pedirComCalma(op, p, tentativas, ms) {
@@ -80,29 +79,41 @@ html,body{margin:0;min-height:100%;background:#090d22;color:#f2f4ff;font-family:
   function gravar(db, k, v) { return new Promise(function (res) { if (!db) return res(); try { var tx = db.transaction('kv', 'readwrite'); tx.objectStore('kv').put(v, k); tx.oncomplete = function () { res(); }; tx.onerror = function () { res(); }; } catch (e) { res(); } }); }
   function apagar(db, k) { return new Promise(function (res) { if (!db) return res(); try { var tx = db.transaction('kv', 'readwrite'); tx.objectStore('kv').delete(k); tx.oncomplete = function () { res(); }; tx.onerror = function () { res(); }; } catch (e) { res(); } }); }
 
-  /* baixa o site em pedaços; se a internet cair, continua de onde parou */
-  function baixar(db, mostrar, tentativas) {
-    var partes = [], total = 1, V = null;
-    function proximo(i) {
-      if (i >= total) return Promise.resolve({v: V, html: partes.join('')});
-      return ler(db, 'q' + i).then(function (g) {
-        if (g && V && g.v === V && typeof g.s === 'string') { partes[i] = g.s; return proximo(i + 1); }
-        return pedirComCalma('appParte', {i: i}, tentativas, 45000).then(function (r) {
-          if (V && r.v !== V) { V = null; partes = []; return proximo(0); }
-          V = r.v; total = r.total; partes[i] = r.s;
-          if (mostrar) msg(null, 'Baixando o ChavesMath para este aparelho: ' + Math.round((i + 1) / total * 100) + '%. Da próxima vez abre na hora, até sem internet.', (i + 1) / total);
-          return gravar(db, 'q' + i, {v: V, s: r.s}).then(function () { return proximo(i + 1); });
+  /* baixa o app.html (o ChavesMath inteiro), que fica aqui mesmo no GitHub */
+  function inteiro(h) { h = String(h || '').replace(/\s+$/, ''); return /<\/script>$/.test(h) && h.lastIndexOf('CM_BOOT') > h.length - 3000; }
+  function versaoDe(h) { var m = String(h).match(/CLIENT_VERSION\s*=\s*["']([\d-]+)["']/); return m ? m[1] : ''; }
+  function baixar(mostrar, tentativas) {
+    var tent = 0;
+    function vai() {
+      var ctl = window.AbortController ? new AbortController() : null;
+      var t = setTimeout(function () { try { ctl && ctl.abort(); } catch (e) {} }, 60000);
+      return fetch('app.html?t=' + Date.now(), {cache: 'no-store', signal: ctl ? ctl.signal : undefined}).then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        var total = Number(r.headers.get('content-length')) || 0;
+        if (!mostrar || !r.body || !r.body.getReader || !window.TextDecoder) return r.text();
+        var leitor = r.body.getReader(), dec = new TextDecoder('utf-8'), partes = [], veio = 0;
+        function passo() {
+          return leitor.read().then(function (x) {
+            if (x.done) { partes.push(dec.decode()); return partes.join(''); }
+            veio += x.value.length; partes.push(dec.decode(x.value, {stream: true}));
+            msg(null, 'Baixando o ChavesMath para este aparelho' + (total ? ': ' + Math.min(99, Math.round(veio / total * 100)) + '%.' : '…') + ' Da próxima vez abre na hora, até sem internet.', total ? veio / total : null);
+            return passo();
+          });
+        }
+        return passo();
+      }).then(function (h) { clearTimeout(t); if (!inteiro(h)) throw new Error('chegou incompleto'); return {v: versaoDe(h), html: h}; },
+              function (e) { clearTimeout(t); throw e; })
+        .catch(function (e) {
+          if (++tent > tentativas) throw e;
+          if (mostrar) msg(null, 'Internet fraca… tentando de novo (' + tent + ').', null);
+          return espera(Math.min(8000, 1500 * tent)).then(vai);
         });
-      });
     }
-    return proximo(0).then(function (res) {
-      var ps = []; for (var k = 0; k < total; k++) ps.push(apagar(db, 'q' + k));
-      return Promise.all(ps).then(function () { return res; });
-    });
+    return vai();
   }
 
   function rodar(html) {
-    window.CM_API_URL = LINKS[bom];
+    window.CM_API_URL = LINKS[bom]; window.CM_API_ALT = LINKS[1 - bom];
     var d = new DOMParser().parseFromString(html, 'text/html');
     var css = el('ldCss'); if (css) css.parentNode.removeChild(css);
     var nos = [].slice.call(d.head.childNodes).concat([].slice.call(d.body.childNodes));
@@ -125,11 +136,12 @@ html,body{margin:0;min-height:100%;background:#090d22;color:#f2f4ff;font-family:
     el('ldDeNovo').onclick = function () { location.reload(); };
   }
 
-  /* versão nova por trás: baixa sem atrapalhar e avisa */
+  /* versão nova por trás: pergunta à planilha qual é a versão atual e baixa se mudou */
   function conferirVersao(db, atual) {
     espera(4000).then(function () { return pedir('versao', {}, 20000); }).then(function (r) {
       if (!r || !r.v || r.v === atual) return;
-      return baixar(db, false, 3).then(function (novo) {
+      return baixar(false, 3).then(function (novo) {
+        if (!novo.v || novo.v === atual) return;
         return gravar(db, 'site', novo).then(function () {
           try { if (typeof mostraAtualizar === 'function') mostraAtualizar(); } catch (e) {}
         });
@@ -145,7 +157,7 @@ html,body{margin:0;min-height:100%;background:#090d22;color:#f2f4ff;font-family:
         return;
       }
       msg('Abrindo o ChavesMath pela primeira vez…', 'Isso só acontece uma vez neste aparelho.', 0.08);
-      return baixar(db, true, 6).then(function (novo) {
+      return baixar(true, 5).then(function (novo) {
         return gravar(db, 'site', novo).then(function () { rodar(novo.html); });
       });
     });
