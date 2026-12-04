@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ChavesMath</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#090d22">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="ChavesMath">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" href="icon-192.png">
+<style id="ldCss">
+html,body{margin:0;min-height:100%;background:#090d22;color:#f2f4ff;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}
+.ld{min-height:80vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;padding:24px 16px}
+.ld img{width:84px;height:84px;border-radius:20px}
+.ld b{font-size:20px}.ld span{color:#a3acd9;max-width:420px;line-height:1.45}
+.ld .bar{width:min(260px,70vw);height:8px;border-radius:999px;background:#1a2350;overflow:hidden}
+.ld .bar i{display:block;height:100%;width:8%;border-radius:999px;background:linear-gradient(90deg,#ffd166,#ff8fc7);transition:width .3s}
+.ld button{margin-top:6px;padding:12px 18px;border-radius:14px;border:0;background:#8b9bff;color:#0b1030;font-weight:800;font-size:16px;cursor:pointer}
+</style>
+</head>
+<body>
+<div id="ld" class="ld"><img src="icon-192.png" alt=""><b id="ldMsg">Abrindo o ChavesMath…</b><div class="bar"><i id="ldBar"></i></div><span id="ldSub">Preparando…</span></div>
+<script>
+/* ChavesMath instalável.
+   Este arquivo quase nunca muda. O site de verdade vem da planilha (Apps Script),
+   fica guardado no aparelho e abre mesmo sem internet. Quando sai versão nova
+   na planilha, ela é baixada por trás e entra na próxima abertura. */
+(function () {
+  var ID = 'AKfycbwTY7xT26A0gLiJrwiTERHJShW9VDLZAzAg5NL4QMw8B8lBUjWjf6uP5A291kC_gu7P';
+  var LINKS = ['https://script.google.com/macros/s/' + ID + '/exec', 'https://script.google.com/a/macros/colegiosantoafonso.org/s/' + ID + '/exec'];
+  var bom = 0; try { bom = Number(localStorage.getItem('cm_link_bom')) || 0; } catch (e) {}
+
+  window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); window.__bip = e; });
+  if ('serviceWorker' in navigator) { navigator.serviceWorker.register('sw.js').catch(function () {}); }
+
+  function el(id) { return document.getElementById(id); }
+  function msg(a, b, p) { if (!el('ldMsg')) return; if (a != null) el('ldMsg').textContent = a; if (b != null) el('ldSub').textContent = b; if (p != null) el('ldBar').style.width = Math.max(8, Math.round(p * 100)) + '%'; }
+  function espera(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+  /* conversa com a planilha */
+  function post(url, op, p, ms) {
+    var ctl = window.AbortController ? new AbortController() : null;
+    var t = setTimeout(function () { try { ctl && ctl.abort(); } catch (e) {} }, ms);
+    return fetch(url, {method: 'POST', body: JSON.stringify({op: op, p: p || {}}), headers: {'Content-Type': 'text/plain;charset=utf-8'}, signal: ctl ? ctl.signal : undefined, redirect: 'follow'})
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (j) { clearTimeout(t); if (j && j.erro) throw new Error(j.erro); return j; },
+            function (e) { clearTimeout(t); throw e; });
+  }
+  function pedir(op, p, ms) {
+    var ordem = [bom, 1 - bom];
+    return post(LINKS[ordem[0]], op, p, ms).catch(function (e1) {
+      return post(LINKS[ordem[1]], op, p, ms).then(function (r) { bom = ordem[1]; try { localStorage.setItem('cm_link_bom', String(bom)); } catch (e) {} return r; }, function () { throw e1; });
+    });
+  }
+  function pedirComCalma(op, p, tentativas, ms) {
+    var tent = 0;
+    function vai() {
+      return pedir(op, p, ms).catch(function (e) {
+        if (++tent > tentativas) throw e;
+        msg(null, 'Internet fraca… tentando de novo (' + tent + ').', null);
+        return espera(Math.min(8000, 1500 * tent)).then(vai);
+      });
+    }
+    return vai();
+  }
+
+  /* guardado no aparelho */
+  function abrirBanco() {
+    return new Promise(function (res) {
+      var t = setTimeout(function () { res(null); }, 2500);
+      try { var r = indexedDB.open('chavesmath-site', 1); r.onupgradeneeded = function () { r.result.createObjectStore('kv'); }; r.onsuccess = function () { clearTimeout(t); res(r.result); }; r.onerror = function () { clearTimeout(t); res(null); }; }
+      catch (e) { clearTimeout(t); res(null); }
+    });
+  }
+  function ler(db, k) { return new Promise(function (res) { if (!db) return res(null); try { var q = db.transaction('kv').objectStore('kv').get(k); q.onsuccess = function () { res(q.result || null); }; q.onerror = function () { res(null); }; } catch (e) { res(null); } }); }
+  function gravar(db, k, v) { return new Promise(function (res) { if (!db) return res(); try { var tx = db.transaction('kv', 'readwrite'); tx.objectStore('kv').put(v, k); tx.oncomplete = function () { res(); }; tx.onerror = function () { res(); }; } catch (e) { res(); } }); }
+  function apagar(db, k) { return new Promise(function (res) { if (!db) return res(); try { var tx = db.transaction('kv', 'readwrite'); tx.objectStore('kv').delete(k); tx.oncomplete = function () { res(); }; tx.onerror = function () { res(); }; } catch (e) { res(); } }); }
+
+  /* baixa o site em pedaços; se a internet cair, continua de onde parou */
+  function baixar(db, mostrar, tentativas) {
+    var partes = [], total = 1, V = null;
+    function proximo(i) {
+      if (i >= total) return Promise.resolve({v: V, html: partes.join('')});
+      return ler(db, 'q' + i).then(function (g) {
+        if (g && V && g.v === V && typeof g.s === 'string') { partes[i] = g.s; return proximo(i + 1); }
+        return pedirComCalma('appParte', {i: i}, tentativas, 45000).then(function (r) {
+          if (V && r.v !== V) { V = null; partes = []; return proximo(0); }
+          V = r.v; total = r.total; partes[i] = r.s;
+          if (mostrar) msg(null, 'Baixando o ChavesMath para este aparelho: ' + Math.round((i + 1) / total * 100) + '%. Da próxima vez abre na hora, até sem internet.', (i + 1) / total);
+          return gravar(db, 'q' + i, {v: V, s: r.s}).then(function () { return proximo(i + 1); });
+        });
+      });
+    }
+    return proximo(0).then(function (res) {
+      var ps = []; for (var k = 0; k < total; k++) ps.push(apagar(db, 'q' + k));
+      return Promise.all(ps).then(function () { return res; });
+    });
+  }
+
+  function rodar(html) {
+    window.CM_API_URL = LINKS[bom];
+    var d = new DOMParser().parseFromString(html, 'text/html');
+    var css = el('ldCss'); if (css) css.parentNode.removeChild(css);
+    var nos = [].slice.call(d.head.childNodes).concat([].slice.call(d.body.childNodes));
+    var alvo = document.body; alvo.innerHTML = '';
+    nos.forEach(function (n) {
+      if (n.nodeType !== 1) return;
+      var tag = n.tagName;
+      if (tag === 'TITLE') return;
+      if (tag === 'META' && /viewport-fit-sides/.test(n.getAttribute('name') || '')) return;
+      if (tag === 'SCRIPT') { var s = document.createElement('script'); s.textContent = n.textContent; alvo.appendChild(s); return; }
+      var c = document.importNode(n, true);
+      if (tag === 'STYLE' || tag === 'LINK' || tag === 'META') document.head.appendChild(c); else alvo.appendChild(c);
+    });
+    if (!window.CM_BOOT) throw new Error('o ChavesMath guardado está incompleto');
+  }
+
+  function falhou(e) {
+    document.body.innerHTML = '<div id="ld" class="ld"><img src="icon-192.png" alt=""><b>Não foi possível abrir agora</b><span>Na primeira vez, o ChavesMath precisa de internet para ser baixado. Espere a internet melhorar e tente de novo.</span><button id="ldDeNovo">Tentar de novo</button></div>';
+    if (!el('ldCss')) { var st = document.createElement('style'); st.id = 'ldCss'; st.textContent = 'html,body{margin:0;background:#090d22;color:#f2f4ff;font-family:system-ui,sans-serif}.ld{min-height:80vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;padding:24px 16px}.ld img{width:84px;height:84px;border-radius:20px}.ld b{font-size:20px}.ld span{color:#a3acd9;max-width:420px;line-height:1.45}.ld button{padding:12px 18px;border-radius:14px;border:0;background:#8b9bff;color:#0b1030;font-weight:800;font-size:16px}'; document.head.appendChild(st); }
+    el('ldDeNovo').onclick = function () { location.reload(); };
+  }
+
+  /* versão nova por trás: baixa sem atrapalhar e avisa */
+  function conferirVersao(db, atual) {
+    espera(4000).then(function () { return pedir('versao', {}, 20000); }).then(function (r) {
+      if (!r || !r.v || r.v === atual) return;
+      return baixar(db, false, 3).then(function (novo) {
+        return gravar(db, 'site', novo).then(function () {
+          try { if (typeof mostraAtualizar === 'function') mostraAtualizar(); } catch (e) {}
+        });
+      });
+    }).catch(function () {});
+  }
+
+  abrirBanco().then(function (db) {
+    return ler(db, 'site').then(function (c) {
+      if (c && c.html) {
+        try { rodar(c.html); } catch (e) { return apagar(db, 'site').then(function () { throw e; }); }
+        conferirVersao(db, c.v);
+        return;
+      }
+      msg('Abrindo o ChavesMath pela primeira vez…', 'Isso só acontece uma vez neste aparelho.', 0.08);
+      return baixar(db, true, 6).then(function (novo) {
+        return gravar(db, 'site', novo).then(function () { rodar(novo.html); });
+      });
+    });
+  }).catch(falhou);
+})();
+</script>
+</body>
+</html>
